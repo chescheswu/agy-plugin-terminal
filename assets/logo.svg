@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <style>
+    .frame { stroke: #1F2937; }
+    .glyph { stroke: #1F2937; }
+    @media (prefers-color-scheme: dark) {
+      .frame { stroke: #F3F4F6; }
+      .glyph { stroke: #F3F4F6; }
+    }
+  </style>
+  <rect class="frame" x="14" y="20" width="100" height="88" rx="14" stroke-width="6.5" />
+  <path class="glyph" d="M36 48L54 64L36 80" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+  <path class="glyph" d="M64 80H92" stroke-width="7.5" stroke-linecap="round" />
+</svg>

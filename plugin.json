@@ -1,0 +1,18 @@
+{
+  "name": "terminal",
+  "displayName": "Terminal",
+  "version": "1.0.0",
+  "description": "Native full-page interactive terminal for Antigravity with multi-tab background persistence, directory picker, file/diff companion panel, and quick CodeBuddy CLI presets.",
+  "author": {
+    "name": "chescheswu",
+    "url": "https://github.com/chescheswu"
+  },
+  "homepage": "https://github.com/chescheswu/agy-plugin-terminal",
+  "repository": "https://github.com/chescheswu/agy-plugin-terminal",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Terminal",
+    "Launch a CodeBuddy session in this project",
+    "Check running terminal sessions"
+  ]
+}
