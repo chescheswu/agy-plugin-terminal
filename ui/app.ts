@@ -145,49 +145,49 @@ interface CbSessionsData {
 }
 
 const LIGHT_ANSI = {
-  foreground: '#1f2328',
-  cursor: '#1f2328',
-  cursorAccent: '#ffffff',
-  selectionBackground: 'rgba(59, 130, 246, 0.24)',
-  black: '#24292f',
-  red: '#cf222e',
-  green: '#116329',
-  yellow: '#9a6700',
-  blue: '#0969da',
-  magenta: '#8250df',
-  cyan: '#1b7c83',
-  white: '#6e7781',
-  brightBlack: '#57606a',
-  brightRed: '#a40e26',
-  brightGreen: '#1a7f37',
-  brightYellow: '#7d4e00',
-  brightBlue: '#218bff',
-  brightMagenta: '#a475f9',
-  brightCyan: '#3192aa',
-  brightWhite: '#8c959f',
+  foreground: '#262522',
+  cursor: '#262522',
+  cursorAccent: '#FAF9F6',
+  selectionBackground: 'rgba(180, 120, 70, 0.22)',
+  black: '#2C2A26',
+  red: '#B83A2D',
+  green: '#2A7243',
+  yellow: '#9A6315',
+  blue: '#255F9E',
+  magenta: '#7C489E',
+  cyan: '#1E757A',
+  white: '#6F6C65',
+  brightBlack: '#5B5852',
+  brightRed: '#9F2A1E',
+  brightGreen: '#1E5B33',
+  brightYellow: '#7D4E0D',
+  brightBlue: '#1B4B80',
+  brightMagenta: '#663886',
+  brightCyan: '#185D61',
+  brightWhite: '#8A867E',
 };
 
 const DARK_ANSI = {
-  foreground: '#e6edf3',
-  cursor: '#e6edf3',
-  cursorAccent: '#121417',
-  selectionBackground: 'rgba(96, 165, 250, 0.28)',
-  black: '#484f58',
-  red: '#ff7b72',
-  green: '#3fb950',
-  yellow: '#d29922',
-  blue: '#58a6ff',
-  magenta: '#bc8cff',
-  cyan: '#39c5cf',
-  white: '#b1bac4',
-  brightBlack: '#6e7681',
-  brightRed: '#ffa198',
-  brightGreen: '#56d364',
-  brightYellow: '#e3b341',
-  brightBlue: '#79c0ff',
-  brightMagenta: '#d2a8ff',
-  brightCyan: '#56d4dd',
-  brightWhite: '#f0f6fc',
+  foreground: '#E8E6E1',
+  cursor: '#E8E6E1',
+  cursorAccent: '#1B1A18',
+  selectionBackground: 'rgba(218, 175, 130, 0.22)',
+  black: '#504E49',
+  red: '#E87B6C',
+  green: '#6BB87A',
+  yellow: '#D9A75A',
+  blue: '#7AA8E5',
+  magenta: '#C094E2',
+  cyan: '#66C2C4',
+  white: '#B8B5AD',
+  brightBlack: '#75726B',
+  brightRed: '#F29C90',
+  brightGreen: '#85CA92',
+  brightYellow: '#E4BD7B',
+  brightBlue: '#97BDF0',
+  brightMagenta: '#D1AEEC',
+  brightCyan: '#85D2D4',
+  brightWhite: '#F4F2ED',
 };
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -339,7 +339,9 @@ async function copyText(text: string): Promise<void> {
 
 const app = new App({ name: 'Terminal', version: '1.0.0' }, {});
 
-let hostTheme: 'light' | 'dark' = 'light';
+const sysDarkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
+let hostTheme: 'light' | 'dark' = sysDarkMq?.matches ? 'dark' : 'light';
+let hasExplicitHostTheme = false;
 let sessions: SessionInfo[] = [];
 let activeSessionId: string | null = null;
 let prefs: PrefsInfo = {
@@ -374,7 +376,10 @@ let editingSnippetId: string | null = null;
 let cmdModeOverride: CmdModeOverride = 'auto';
 let cmdSuggestionsData: CmdSuggestionsData | null = null;
 let cmdFilterQuery = '';
+let commandsExpanded = false;
 let skillsExpanded = false;
+let snippetsExpanded = false;
+let historyExpanded = false;
 let lastCmdSignature = '';
 let filesDir = '';
 let filesMode: FilesMode = 'all';
@@ -412,7 +417,7 @@ rootEl.innerHTML = `
           </button>
           <div class="popover cwd-popover hidden" id="cwd-popover"></div>
         </div>
-        <button class="btn btn-icon" id="btn-new-zsh" title="New Shell Tab (⌘T)">
+        <button class="btn btn-icon btn-ghost" id="btn-new-zsh" title="New Shell Tab (⌘T)">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
         </button>
         <div class="popover-anchor">
@@ -427,13 +432,13 @@ rootEl.innerHTML = `
           </div>
           <div class="popover hidden" id="cb-popover"></div>
         </div>
-        <button class="btn btn-icon btn-danger-soft" id="btn-interrupt" title="Interrupt active process (^C)">
+        <button class="btn btn-icon btn-ghost btn-danger-soft" id="btn-interrupt" title="Interrupt active process (^C)">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>
         </button>
-        <button class="btn btn-icon" id="btn-theme" title="Terminal Theme: Auto">
+        <button class="btn btn-icon btn-ghost" id="btn-theme" title="Terminal Theme: Auto">
           <span id="theme-icon"></span>
         </button>
-        <button class="btn btn-icon" id="btn-toggle-right" title="Toggle Side Panel (⌘B)">
+        <button class="btn btn-icon btn-ghost" id="btn-toggle-right" title="Toggle Side Panel (⌘B)">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10.5 2.5v11"/></svg>
         </button>
       </div>
@@ -515,16 +520,10 @@ function getEffectiveTermTheme(): 'light' | 'dark' {
 
 function buildXtermTheme() {
   const effective = getEffectiveTermTheme();
-  const rootStyle = getComputedStyle(document.documentElement);
-  const hostBg = rootStyle.getPropertyValue('--color-background-primary').trim();
-
   if (effective === 'dark') {
-    const bg = prefs.themeMode === 'auto' && hostBg ? hostBg : '#121417';
-    return { ...DARK_ANSI, background: bg };
+    return { ...DARK_ANSI, background: '#1B1A18' };
   }
-
-  const bg = prefs.themeMode === 'auto' && hostBg ? hostBg : '#ffffff';
-  return { ...LIGHT_ANSI, background: bg };
+  return { ...LIGHT_ANSI, background: '#FAF9F6' };
 }
 
 function applyAllThemes() {
@@ -712,9 +711,12 @@ function ensureTermInstance(session: SessionInfo): TermInstance {
   const term = new Terminal({
     allowProposedApi: true,
     cursorBlink: true,
+    cursorStyle: 'bar',
+    cursorWidth: 2,
     fontSize: prefs.termFontSize || 13.5,
-    lineHeight: 1.4,
-    fontFamily: '"Google Sans Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+    lineHeight: 1.18,
+    letterSpacing: 0,
+    fontFamily: '"JetBrains Mono", "Google Sans Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     scrollback: 5000,
     macOptionIsMeta: true,
     theme: buildXtermTheme(),
@@ -1448,6 +1450,7 @@ function buildCommandsHtml(): string {
   const q = cmdFilterQuery.trim().toLowerCase();
   const allCmds = cmdSuggestionsData?.commands || [];
   const allSkills = cmdSuggestionsData?.skills || [];
+  const showCommandsBody = commandsExpanded || Boolean(q);
 
   const cmds = q
     ? allCmds.filter((c) => c.cmd.toLowerCase().includes(q) || c.label.toLowerCase().includes(q))
@@ -1456,69 +1459,81 @@ function buildCommandsHtml(): string {
     ? allSkills.filter((s) => s.cmd.toLowerCase().includes(q) || s.label.toLowerCase().includes(q))
     : allSkills;
   const showSkills = Boolean(q) || skillsExpanded;
+  const modeTitle = activeMode === 'codebuddy' ? 'CodeBuddy' : 'Shell';
 
   return `
     <div class="section-header">
-      <span class="section-title">Commands</span>
-      <div class="pill-bar">
-        <button class="pill-tab${cmdModeOverride === 'auto' ? ' active' : ''}" data-cmode="auto" title="Auto-detect Shell or CodeBuddy">Auto</button>
-        <button class="pill-tab${cmdModeOverride === 'shell' ? ' active' : ''}" data-cmode="shell">Shell</button>
-        <button class="pill-tab${cmdModeOverride === 'codebuddy' ? ' active' : ''}" data-cmode="codebuddy">CodeBuddy</button>
-        <button class="btn btn-sm" id="btn-refresh-cmds" title="Refresh command suggestions">↻</button>
-      </div>
-    </div>
-    <input class="input-box" id="cmd-filter-input" placeholder="Filter commands or skills..." value="${escapeHtml(cmdFilterQuery)}" />
-    <div class="cmd-list">
+      <button class="section-toggle" id="btn-toggle-commands">
+        <span>${showCommandsBody ? '▾' : '▸'}</span>
+        <span>Commands · ${modeTitle} (${allCmds.length})</span>
+      </button>
       ${
-        cmds.length
-          ? cmds
-              .map(
-                (c) => `
-              <button class="cmd-row" data-cmd-text="${escapeHtml(c.cmd)}" title="Insert into terminal (no Enter)">
-                <div class="cmd-main">
-                  <span class="cmd-code">${escapeHtml(c.cmd)}</span>
-                  <span class="cmd-desc">${escapeHtml(c.label)}</span>
-                </div>
-                <div class="cmd-right">
-                  ${c.badge ? `<span class="cmd-badge">${escapeHtml(c.badge)}</span>` : ''}
-                  <span class="cmd-badge">${escapeHtml(c.group)}</span>
-                </div>
-              </button>`
-              )
-              .join('')
-          : `<div class="muted-empty">${allCmds.length ? 'No matching commands' : `Loading ${activeMode} commands...`}</div>`
+        showCommandsBody
+          ? `<div class="pill-bar">
+               <button class="pill-tab${cmdModeOverride === 'auto' ? ' active' : ''}" data-cmode="auto" title="Auto-detect Shell or CodeBuddy">Auto</button>
+               <button class="pill-tab${cmdModeOverride === 'shell' ? ' active' : ''}" data-cmode="shell">Shell</button>
+               <button class="pill-tab${cmdModeOverride === 'codebuddy' ? ' active' : ''}" data-cmode="codebuddy">CodeBuddy</button>
+               <button class="btn btn-sm" id="btn-refresh-cmds" title="Refresh command suggestions">↻</button>
+             </div>`
+          : ''
       }
     </div>
     ${
-      allSkills.length
-        ? `<div class="section-header" style="margin-top:4px;">
-             <button class="skills-toggle" id="btn-toggle-skills">
-               <span>${showSkills ? '▾' : '▸'}</span>
-               <span>Skills (${skills.length}${q ? `/${allSkills.length}` : ''})</span>
-             </button>
+      showCommandsBody
+        ? `<input class="input-box" id="cmd-filter-input" placeholder="Filter commands or skills..." value="${escapeHtml(cmdFilterQuery)}" />
+           <div class="cmd-list">
+             ${
+               cmds.length
+                 ? cmds
+                     .map(
+                       (c) => `
+                     <button class="cmd-row" data-cmd-text="${escapeHtml(c.cmd)}" title="Insert into terminal (no Enter)">
+                       <div class="cmd-main">
+                         <span class="cmd-code">${escapeHtml(c.cmd)}</span>
+                         <span class="cmd-desc">${escapeHtml(c.label)}</span>
+                       </div>
+                       <div class="cmd-right">
+                         ${c.badge ? `<span class="cmd-badge">${escapeHtml(c.badge)}</span>` : ''}
+                         <span class="cmd-badge">${escapeHtml(c.group)}</span>
+                       </div>
+                     </button>`
+                     )
+                     .join('')
+                 : `<div class="muted-empty">${allCmds.length ? 'No matching commands' : `Loading ${activeMode} commands...`}</div>`
+             }
            </div>
            ${
-             showSkills
-               ? `<div class="cmd-list">
-                   ${
-                     skills.length
-                       ? skills
-                           .map(
-                             (s) => `
-                           <button class="cmd-row" data-cmd-text="${escapeHtml(s.cmd)}" title="Insert skill command (no Enter)">
-                             <div class="cmd-main">
-                               <span class="cmd-code">${escapeHtml(s.cmd.trim())}</span>
-                               <span class="cmd-desc">${escapeHtml(s.label)}</span>
-                             </div>
-                             <div class="cmd-right">
-                               <span class="cmd-badge">Skill</span>
-                             </div>
-                           </button>`
-                           )
-                           .join('')
-                       : `<div class="muted-empty">No matching skills</div>`
-                   }
-                 </div>`
+             allSkills.length
+               ? `<div class="section-header" style="margin-top:2px;">
+                    <button class="skills-toggle" id="btn-toggle-skills">
+                      <span>${showSkills ? '▾' : '▸'}</span>
+                      <span>Skills (${skills.length}${q ? `/${allSkills.length}` : ''})</span>
+                    </button>
+                  </div>
+                  ${
+                    showSkills
+                      ? `<div class="cmd-list">
+                          ${
+                            skills.length
+                              ? skills
+                                  .map(
+                                    (s) => `
+                                  <button class="cmd-row" data-cmd-text="${escapeHtml(s.cmd)}" title="Insert skill command (no Enter)">
+                                    <div class="cmd-main">
+                                      <span class="cmd-code">${escapeHtml(s.cmd.trim())}</span>
+                                      <span class="cmd-desc">${escapeHtml(s.label)}</span>
+                                    </div>
+                                    <div class="cmd-right">
+                                      <span class="cmd-badge">Skill</span>
+                                    </div>
+                                  </button>`
+                                  )
+                                  .join('')
+                              : `<div class="muted-empty">No matching skills</div>`
+                          }
+                        </div>`
+                      : ''
+                  }`
                : ''
            }`
         : ''
@@ -1527,6 +1542,11 @@ function buildCommandsHtml(): string {
 }
 
 function bindCommandsSectionEvents(container: HTMLElement) {
+  document.getElementById('btn-toggle-commands')?.addEventListener('click', () => {
+    commandsExpanded = !commandsExpanded;
+    renderCommandsSection();
+  });
+
   container.querySelectorAll<HTMLButtonElement>('[data-cmode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.getAttribute('data-cmode') as CmdModeOverride | null;
@@ -1586,13 +1606,16 @@ function renderPromptPanel() {
     ? recentPromptsData
     : cbSessionsData?.recentPrompts || [];
 
+  const showSnippetsBody =
+    snippetsExpanded || showSnippetSaveBox || Boolean(snippetSearch.trim());
+
   companionBodyEl.innerHTML = `
     <div class="companion-scroll">
       <div class="section-header">
         <span class="section-title">Prompt Composer</span>
         <span class="card-sub">⌘Enter to insert</span>
       </div>
-      <textarea class="textarea-box" id="prompt-textarea" rows="5" placeholder="Write a multi-line prompt or command...">${escapeHtml(promptDraft)}</textarea>
+      <textarea class="textarea-box composer-textarea" id="prompt-textarea" rows="2" placeholder="Write a multi-line prompt or command...">${escapeHtml(promptDraft)}</textarea>
       <div class="row-actions">
         <div class="row-group">
           <button class="btn btn-primary btn-sm" id="btn-prompt-insert">Insert</button>
@@ -1609,60 +1632,74 @@ function renderPromptPanel() {
           : ''
       }
       <div class="popover-divider"></div>
-      <div class="section-header">
-        <span class="section-title">Snippets (${prefs.snippets.length})</span>
-      </div>
-      <input class="input-box" id="snippet-search-input" placeholder="Filter snippets..." value="${escapeHtml(snippetSearch)}" />
-      <div class="card-list" id="snippets-list">
-        ${
-          filteredSnippets.length
-            ? filteredSnippets
-                .map(
-                  (s) => `
-                  <div class="card-item" data-snippet-id="${escapeHtml(s.id)}">
-                    <div class="card-top">
-                      <span class="card-title">${escapeHtml(s.title)}</span>
-                      <div class="card-actions">
-                        <button class="btn btn-sm" data-snip-insert="${escapeHtml(s.id)}">Insert</button>
-                        <button class="btn btn-sm" data-snip-edit="${escapeHtml(s.id)}">Edit</button>
-                        <button class="btn btn-sm" data-snip-del="${escapeHtml(s.id)}">Delete</button>
-                      </div>
-                    </div>
-                    <div class="card-preview">${escapeHtml(s.content)}</div>
-                  </div>`
-                )
-                .join('')
-            : `<div class="muted-empty">${prefs.snippets.length ? 'No matching snippets' : 'No saved snippets yet. Type above and click Save Snippet.'}</div>`
-        }
-      </div>
-      <div class="popover-divider"></div>
       <div id="commands-section" style="display:flex;flex-direction:column;gap:8px;">
         ${buildCommandsHtml()}
       </div>
+      <div class="popover-divider"></div>
+      <div class="section-header">
+        <button class="section-toggle" id="btn-toggle-snippets">
+          <span>${showSnippetsBody ? '▾' : '▸'}</span>
+          <span>Snippets (${prefs.snippets.length})</span>
+        </button>
+      </div>
+      ${
+        showSnippetsBody
+          ? `<input class="input-box" id="snippet-search-input" placeholder="Filter snippets..." value="${escapeHtml(snippetSearch)}" />
+             <div class="card-list" id="snippets-list">
+               ${
+                 filteredSnippets.length
+                   ? filteredSnippets
+                       .map(
+                         (s) => `
+                         <div class="card-item" data-snippet-id="${escapeHtml(s.id)}">
+                           <div class="card-top">
+                             <span class="card-title">${escapeHtml(s.title)}</span>
+                             <div class="card-actions">
+                               <button class="btn btn-sm" data-snip-insert="${escapeHtml(s.id)}">Insert</button>
+                               <button class="btn btn-sm" data-snip-edit="${escapeHtml(s.id)}">Edit</button>
+                               <button class="btn btn-sm" data-snip-del="${escapeHtml(s.id)}">Delete</button>
+                             </div>
+                           </div>
+                           <div class="card-preview">${escapeHtml(s.content)}</div>
+                         </div>`
+                       )
+                       .join('')
+                   : `<div class="muted-empty">${prefs.snippets.length ? 'No matching snippets' : 'No saved snippets yet. Type above and click Save Snippet.'}</div>`
+               }
+             </div>`
+          : ''
+      }
       ${
         recentPrompts.length
           ? `<div class="popover-divider"></div>
              <div class="section-header">
-               <span class="section-title">Recent History</span>
-               <button class="btn btn-sm" id="btn-refresh-prompts">Refresh</button>
+               <button class="section-toggle" id="btn-toggle-history">
+                 <span>${historyExpanded ? '▾' : '▸'}</span>
+                 <span>Recent History (${recentPrompts.length})</span>
+               </button>
+               ${historyExpanded ? `<button class="btn btn-sm" id="btn-refresh-prompts">Refresh</button>` : ''}
              </div>
-             <div class="card-list">
-               ${recentPrompts
-                 .map(
-                   (p, i) => `
-                   <div class="card-item">
-                     <div class="card-top">
-                       <span class="card-sub">${escapeHtml(shortDirLabel(p.project))} · ${formatRelativeTime(p.timestamp)}</span>
-                       <div class="card-actions">
-                         <button class="btn btn-sm" data-hist-load="${i}">Load</button>
-                         <button class="btn btn-sm" data-hist-insert="${i}">Insert</button>
-                       </div>
-                     </div>
-                     <div class="card-preview">${escapeHtml(p.text)}</div>
+             ${
+               historyExpanded
+                 ? `<div class="card-list">
+                     ${recentPrompts
+                       .map(
+                         (p, i) => `
+                         <div class="card-item">
+                           <div class="card-top">
+                             <span class="card-sub">${escapeHtml(shortDirLabel(p.project))} · ${formatRelativeTime(p.timestamp)}</span>
+                             <div class="card-actions">
+                               <button class="btn btn-sm" data-hist-load="${i}">Load</button>
+                               <button class="btn btn-sm" data-hist-insert="${i}">Insert</button>
+                             </div>
+                           </div>
+                           <div class="card-preview">${escapeHtml(p.text)}</div>
+                         </div>`
+                       )
+                       .join('')}
                    </div>`
-                 )
-                 .join('')}
-             </div>`
+                 : ''
+             }`
           : ''
       }
     </div>
@@ -1670,6 +1707,16 @@ function renderPromptPanel() {
 
   const cmdSection = document.getElementById('commands-section');
   if (cmdSection) bindCommandsSectionEvents(cmdSection);
+
+  document.getElementById('btn-toggle-snippets')?.addEventListener('click', () => {
+    snippetsExpanded = !snippetsExpanded;
+    renderPromptPanel();
+  });
+
+  document.getElementById('btn-toggle-history')?.addEventListener('click', () => {
+    historyExpanded = !historyExpanded;
+    renderPromptPanel();
+  });
 
   const ta = document.getElementById('prompt-textarea') as HTMLTextAreaElement | null;
   ta?.addEventListener('input', () => {
@@ -2506,6 +2553,7 @@ app.ontoolresult = (result) => {
 
 app.onhostcontextchanged = (ctx) => {
   if (ctx.theme === 'dark' || ctx.theme === 'light') {
+    hasExplicitHostTheme = true;
     hostTheme = ctx.theme;
     applyDocumentTheme(ctx.theme);
   }
@@ -2515,10 +2563,21 @@ app.onhostcontextchanged = (ctx) => {
   requestAnimationFrame(() => applyAllThemes());
 };
 
+sysDarkMq?.addEventListener('change', (ev) => {
+  if (!hasExplicitHostTheme) {
+    hostTheme = ev.matches ? 'dark' : 'light';
+    applyDocumentTheme(hostTheme);
+    applyAllThemes();
+  }
+});
+
 void (async () => {
+  applyDocumentTheme(hostTheme);
+  applyAllThemes();
   await app.connect();
   const initialCtx = app.getHostContext();
   if (initialCtx?.theme === 'dark' || initialCtx?.theme === 'light') {
+    hasExplicitHostTheme = true;
     hostTheme = initialCtx.theme;
     applyDocumentTheme(initialCtx.theme);
   }
