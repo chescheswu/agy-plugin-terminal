@@ -116,6 +116,13 @@ const TOOLS = [
     _meta: { ui: { visibility: ['app'] } },
   },
   {
+    name: 'terminal_list',
+    title: 'List Terminal Sessions',
+    description: 'App-only tool to fetch live reconciled terminal session statuses without creating new sessions.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
     name: 'terminal_create',
     title: 'Create Terminal Session',
     description: 'App-only tool to spawn a new zsh or CodeBuddy PTY session.',
@@ -478,6 +485,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return {
         content: [{ type: 'text', text: `Loaded ${payload.sessions.length} sessions.` }],
         structuredContent: payload,
+      };
+    }
+
+    if (name === 'terminal_list') {
+      const list = ptyManager.listSessions();
+      return {
+        content: [{ type: 'text', text: `Listed ${list.length} sessions.` }],
+        structuredContent: {
+          sessions: list,
+          ws: { url: wsBridge.url, token: wsBridge.token },
+        },
       };
     }
 

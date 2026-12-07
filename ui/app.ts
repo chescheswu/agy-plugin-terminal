@@ -366,7 +366,10 @@ let initialized = false;
 let renamingId: string | null = null;
 let openPopover: 'cwd' | 'cb' | null = null;
 let cwdError = '';
+const isMobileViewport = () => window.innerWidth < 768;
 let autoCollapsed = window.innerWidth < 900;
+let mobileCompanionOpen = false;
+let ctrlArmed = false;
 
 // Companion state
 let promptDraft = '';
@@ -469,7 +472,23 @@ rootEl.innerHTML = `
             </div>
           </footer>
         </main>
+        <div class="mobile-keybar" id="mobile-keybar" role="toolbar" aria-label="Terminal shortcut keys">
+          <button type="button" class="mkey" data-seq="&#x1b;">Esc</button>
+          <button type="button" class="mkey" data-seq="&#x09;">Tab</button>
+          <button type="button" class="mkey" id="mkey-ctrl">Ctrl</button>
+          <button type="button" class="mkey" data-seq="&#x03;">^C</button>
+          <button type="button" class="mkey" data-seq="&#x1b;[A" aria-label="Up">↑</button>
+          <button type="button" class="mkey" data-seq="&#x1b;[B" aria-label="Down">↓</button>
+          <button type="button" class="mkey" data-seq="&#x1b;[D" aria-label="Left">←</button>
+          <button type="button" class="mkey" data-seq="&#x1b;[C" aria-label="Right">→</button>
+          <button type="button" class="mkey" data-seq="|">|</button>
+          <button type="button" class="mkey" data-seq="/">/</button>
+          <button type="button" class="mkey" data-seq="-">-</button>
+          <button type="button" class="mkey" data-seq="~">~</button>
+          <button type="button" class="mkey" id="mkey-paste">Paste</button>
+        </div>
       </section>
+      <div class="companion-backdrop hidden" id="companion-backdrop"></div>
       <div class="splitter" id="splitter" title="Drag to resize"></div>
       <aside class="companion-panel" id="companion-panel">
         <div class="companion-tabs" id="companion-tabs" role="tablist">
@@ -477,6 +496,7 @@ rootEl.innerHTML = `
           <button class="ctab" data-rtab="files">Files</button>
           <button class="ctab" data-rtab="sessions">Sessions</button>
           <button class="ctab" data-rtab="notes">Notes</button>
+          <button type="button" class="btn btn-icon btn-ghost companion-close-btn" id="btn-close-companion" aria-label="Close panel">×</button>
         </div>
         <div class="companion-body" id="companion-body"></div>
       </aside>
@@ -503,6 +523,10 @@ const workspaceEl = document.getElementById('workspace') as HTMLDivElement;
 const termColEl = document.getElementById('terminal-column') as HTMLElement;
 const splitterEl = document.getElementById('splitter') as HTMLDivElement;
 const companionPanelEl = document.getElementById('companion-panel') as HTMLElement;
+const companionBackdropEl = document.getElementById('companion-backdrop') as HTMLDivElement;
+const btnCloseCompanionEl = document.getElementById('btn-close-companion') as HTMLButtonElement;
+const mobileKeybarEl = document.getElementById('mobile-keybar') as HTMLDivElement;
+const mkeyCtrlEl = document.getElementById('mkey-ctrl') as HTMLButtonElement;
 const companionTabsEl = document.getElementById('companion-tabs') as HTMLDivElement;
 const companionBodyEl = document.getElementById('companion-body') as HTMLDivElement;
 const stageEl = document.getElementById('stage') as HTMLElement;
@@ -592,18 +616,23 @@ function insertIntoActiveTerminal(rawText: string) {
 }
 
 function isRightVisible(): boolean {
+  if (isMobileViewport()) return mobileCompanionOpen;
   return !prefs.rightCollapsed && !autoCollapsed;
 }
 
 function applySplitLayout() {
+  const mobile = isMobileViewport();
   const visible = isRightVisible();
-  splitterEl.classList.toggle('hidden', !visible);
+  splitterEl.classList.toggle('hidden', mobile || !visible);
   companionPanelEl.classList.toggle('hidden', !visible);
+  companionPanelEl.classList.toggle('is-mobile-drawer', mobile);
+  companionBackdropEl.classList.toggle('hidden', !(mobile && visible));
   btnToggleRightEl.classList.toggle('is-active', visible);
 
-  if (!visible) {
+  if (mobile || !visible) {
     termColEl.style.width = '100%';
     termColEl.style.flex = '1 1 auto';
+    if (mobile) companionPanelEl.style.width = '';
   } else {
     const ratio = Math.max(0.45, Math.min(0.80, prefs.splitRatio || 0.66));
     const rightPct = ((1 - ratio) * 100).toFixed(2);
@@ -615,6 +644,11 @@ function applySplitLayout() {
 }
 
 function toggleRightPanel() {
+  if (isMobileViewport()) {
+    mobileCompanionOpen = !mobileCompanionOpen;
+    applySplitLayout();
+    return;
+  }
   if (window.innerWidth < 900 && autoCollapsed) {
     autoCollapsed = false;
     prefs.rightCollapsed = false;
@@ -833,8 +867,17 @@ function ensureTermInstance(session: SessionInfo): TermInstance {
   });
 
   term.onData((data) => {
-    sendPtyInput(session.id, new TextEncoder().encode(data));
-    if (data.includes('\r')) {
+    let payload = data;
+    if (ctrlArmed && data.length === 1) {
+      const code = data.toUpperCase().charCodeAt(0);
+      if (code >= 65 && code <= 90) {
+        payload = String.fromCharCode(code - 64);
+      }
+      ctrlArmed = false;
+      mkeyCtrlEl?.classList.remove('is-armed');
+    }
+    sendPtyInput(session.id, new TextEncoder().encode(payload));
+    if (payload.includes('\r')) {
       if (enterRefreshTimer) window.clearTimeout(enterRefreshTimer);
       enterRefreshTimer = window.setTimeout(() => {
         if (activeSessionId === session.id) void refreshCmdSuggestions();
@@ -887,6 +930,55 @@ function fitActiveTerminal() {
   }
 }
 
+function applySessionStatusFromServer(sessionId: string, status?: string, exitCode?: number | null) {
+  if (!sessionId || !status) return;
+  const target = sessions.find((s) => s.id === sessionId);
+  if (!target) return;
+  const nextStatus: SessionStatus = status === 'running' ? 'running' : 'exited';
+  if (target.status !== nextStatus) {
+    target.status = nextStatus;
+    if (nextStatus === 'exited') {
+      target.exitCode = exitCode ?? target.exitCode ?? 0;
+    } else {
+      target.exitCode = null;
+    }
+    renderTabs();
+    renderStatusBar();
+    updateInterruptButton();
+  }
+}
+
+let syncingSessions = false;
+let lastSyncAtMs = 0;
+
+async function syncSessionsStatus(opts?: { reconnectWs?: boolean; force?: boolean }) {
+  if (!initialized || syncingSessions) return;
+  const now = Date.now();
+  if (!opts?.force && now - lastSyncAtMs < 2000) return;
+  syncingSessions = true;
+  lastSyncAtMs = now;
+  try {
+    const res = await callTool<{ sessions?: SessionInfo[]; ws?: { url: string; token: string } }>('terminal_list');
+    if (Array.isArray(res.sessions)) {
+      sessions = res.sessions;
+      disposeMissingTerms();
+      renderTabs();
+      renderStatusBar();
+      updateInterruptButton();
+    }
+    if (res.ws?.url && res.ws?.token) {
+      wsInfo = res.ws;
+    }
+    if (opts?.reconnectWs && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      connectWebSocket();
+    }
+  } catch {
+    // Ignore transient sync errors when server is unreachable
+  } finally {
+    syncingSessions = false;
+  }
+}
+
 function attachActiveStream() {
   if (!activeSessionId) return;
   const session = sessions.find((s) => s.id === activeSessionId);
@@ -910,6 +1002,7 @@ async function startPollLoop(inst: TermInstance) {
       if (replay.data) inst.term.write(base64ToBytes(replay.data));
       inst.cursor = replay.seq || 0;
       inst.attached = true;
+      applySessionStatusFromServer(inst.id, replay.status, replay.exitCode);
     }
 
     while (token === pollLoopToken && activeSessionId === inst.id && transportMode === 'poll') {
@@ -936,6 +1029,7 @@ async function startPollLoop(inst: TermInstance) {
     }
   } catch {
     // Session may have been closed mid-poll
+    void syncSessionsStatus({ reconnectWs: true });
   }
 }
 
@@ -1007,6 +1101,7 @@ function connectWebSocket() {
       }
       inst.cursor = msg.seq || 0;
       inst.attached = true;
+      applySessionStatusFromServer(msg.sessionId, msg.status, msg.exitCode);
       fitActiveTerminal();
       return;
     }
@@ -1045,6 +1140,11 @@ function connectWebSocket() {
     if (transportMode === 'ws' && settled) {
       transportMode = 'poll';
       attachActiveStream();
+      window.setTimeout(() => {
+        if (initialized && document.visibilityState === 'visible') {
+          void syncSessionsStatus({ reconnectWs: true, force: true });
+        }
+      }, 3000);
     }
   });
 }
@@ -1119,7 +1219,7 @@ function renderTabs() {
     tab.appendChild(icon);
 
     const dot = document.createElement('span');
-    dot.className = `tab-dot${s.status === 'exited' ? ' exited' : ''}`;
+    dot.className = `tab-dot${s.status !== 'running' ? ' exited' : ''}`;
     tab.appendChild(dot);
 
     if (renamingId === s.id) {
@@ -2384,13 +2484,80 @@ const endDrag = () => {
 splitterEl.addEventListener('pointerup', endDrag);
 splitterEl.addEventListener('pointercancel', endDrag);
 
+let wasMobileView = isMobileViewport();
 window.addEventListener('resize', () => {
   const nextAuto = window.innerWidth < 900;
-  if (nextAuto !== autoCollapsed) {
+  const nowMobileView = isMobileViewport();
+  if (nextAuto !== autoCollapsed || nowMobileView !== wasMobileView) {
     autoCollapsed = nextAuto;
+    wasMobileView = nowMobileView;
+    if (!nowMobileView) mobileCompanionOpen = false;
     applySplitLayout();
   }
 });
+
+companionBackdropEl?.addEventListener('click', () => {
+  mobileCompanionOpen = false;
+  applySplitLayout();
+});
+
+btnCloseCompanionEl?.addEventListener('click', () => {
+  mobileCompanionOpen = false;
+  applySplitLayout();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isMobileViewport() && mobileCompanionOpen) {
+    mobileCompanionOpen = false;
+    applySplitLayout();
+  }
+});
+
+mobileKeybarEl?.addEventListener('pointerdown', (e) => {
+  const btn = (e.target as HTMLElement | null)?.closest('.mkey') as HTMLButtonElement | null;
+  if (!btn) return;
+  e.preventDefault();
+  if (btn.id === 'mkey-ctrl') {
+    ctrlArmed = !ctrlArmed;
+    btn.classList.toggle('is-armed', ctrlArmed);
+    return;
+  }
+  if (btn.id === 'mkey-paste') {
+    void (async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) insertIntoActiveTerminal(text);
+      } catch {
+        // Ignore clipboard permission errors on restricted contexts
+      }
+    })();
+    return;
+  }
+  const seq = btn.dataset.seq;
+  if (seq && activeSessionId) {
+    if (ctrlArmed) {
+      ctrlArmed = false;
+      mkeyCtrlEl?.classList.remove('is-armed');
+    }
+    sendPtyInput(activeSessionId, new TextEncoder().encode(seq));
+    terms.get(activeSessionId)?.term.focus();
+  }
+});
+
+if (window.visualViewport) {
+  let vvTimer: number | null = null;
+  const updateVisualViewport = () => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    document.documentElement.style.setProperty('--app-vh', `${vv.height}px`);
+    if (vvTimer !== null) window.clearTimeout(vvTimer);
+    vvTimer = window.setTimeout(() => {
+      fitActiveTerminal();
+    }, 60);
+  };
+  window.visualViewport.addEventListener('resize', updateVisualViewport);
+  window.visualViewport.addEventListener('scroll', updateVisualViewport);
+}
 
 window.addEventListener('keydown', (e) => {
   if (!e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2463,6 +2630,25 @@ window.setInterval(() => {
     void refreshCmdSuggestions();
   }
 }, 3500);
+
+window.setInterval(() => {
+  if (initialized && document.visibilityState === 'visible') {
+    const needReconnect = !ws || ws.readyState !== WebSocket.OPEN;
+    void syncSessionsStatus({ reconnectWs: needReconnect, force: true });
+  }
+}, 15000);
+
+document.addEventListener('visibilitychange', () => {
+  if (initialized && document.visibilityState === 'visible') {
+    void syncSessionsStatus({ reconnectWs: true, force: true });
+  }
+});
+
+window.addEventListener('focus', () => {
+  if (initialized) {
+    void syncSessionsStatus({ reconnectWs: true });
+  }
+});
 
 // Companion tabs click
 companionTabsEl.querySelectorAll<HTMLButtonElement>('.ctab').forEach((btn) => {

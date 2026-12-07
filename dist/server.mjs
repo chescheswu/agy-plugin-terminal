@@ -20920,6 +20920,12 @@ var PtyManager = class {
     this.pythonBin = resolvePythonBin();
     this.codebuddyBin = resolveCodeBuddyBin();
     this.prefs = this._loadPrefs();
+    this._livenessTimer = setInterval(() => {
+      for (const s of this.sessions.values()) {
+        this._reconcileSessionStatus(s);
+      }
+    }, 1e4);
+    this._livenessTimer.unref?.();
   }
   _loadPrefs() {
     const home = homedir();
@@ -21083,7 +21089,60 @@ var PtyManager = class {
       seq: s.seqEnd
     };
   }
-  listSessions() {
+  _isPidAlive(pid) {
+    if (typeof pid !== "number" || pid <= 0) return true;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      if (err && err.code === "EPERM") return true;
+      return false;
+    }
+  }
+  _markSessionExited(session, code = 0, signal = 0) {
+    if (!session || session.status !== "running") return false;
+    session.status = "exited";
+    session.exitCode = typeof code === "number" ? code : 0;
+    session.exitSignal = typeof signal === "number" ? signal : 0;
+    this._wakeWaiters(session);
+    this._emit({
+      type: "exit",
+      sessionId: session.id,
+      code: session.exitCode,
+      signal: session.exitSignal
+    });
+    this._emit({ type: "sessions", sessions: this.listSessions(false) });
+    return true;
+  }
+  _reconcileSessionStatus(session) {
+    if (!session || session.status !== "running") return;
+    const proc = session.proc;
+    if (!proc) {
+      this._markSessionExited(session, 0, 0);
+      return;
+    }
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      this._markSessionExited(session, proc.exitCode ?? 0, 0);
+      return;
+    }
+    if (proc.killed || !proc.stdin?.writable || proc.stdin?.destroyed) {
+      this._markSessionExited(session, 0, 0);
+      return;
+    }
+    if (typeof proc.pid === "number" && !this._isPidAlive(proc.pid)) {
+      this._markSessionExited(session, 0, 0);
+      return;
+    }
+    if (typeof session.pid === "number" && !this._isPidAlive(session.pid)) {
+      this._markSessionExited(session, 0, 0);
+    }
+  }
+  listSessions(reconcile = true) {
+    if (reconcile) {
+      for (const s of this.sessions.values()) {
+        this._reconcileSessionStatus(s);
+      }
+    }
     return Array.from(this.sessions.values()).map((s) => this._serializeSession(s));
   }
   updateSessionCwd(sessionId, nextCwd) {
@@ -21188,19 +21247,7 @@ var PtyManager = class {
     });
     proc.on("close", (code) => {
       if (session.proc !== proc) return;
-      if (session.status === "running") {
-        session.status = "exited";
-        session.exitCode = typeof code === "number" ? code : 0;
-        session.exitSignal = 0;
-        this._wakeWaiters(session);
-        this._emit({
-          type: "exit",
-          sessionId: session.id,
-          code: session.exitCode,
-          signal: session.exitSignal
-        });
-        this._emit({ type: "sessions", sessions: this.listSessions() });
-      }
+      this._markSessionExited(session, typeof code === "number" ? code : 0, 0);
     });
   }
   _handleHelperLine(session, line) {
@@ -21212,22 +21259,16 @@ var PtyManager = class {
     }
     if (msg.t === "s") {
       session.pid = typeof msg.pid === "number" ? msg.pid : null;
-      this._emit({ type: "sessions", sessions: this.listSessions() });
+      this._emit({ type: "sessions", sessions: this.listSessions(false) });
     } else if (msg.t === "o" && typeof msg.d === "string") {
       const buf = Buffer.from(msg.d, "base64");
       if (buf.length > 0) this._appendOutput(session, buf);
     } else if (msg.t === "x") {
-      session.status = "exited";
-      session.exitCode = typeof msg.code === "number" ? msg.code : 0;
-      session.exitSignal = typeof msg.signal === "number" ? msg.signal : 0;
-      this._wakeWaiters(session);
-      this._emit({
-        type: "exit",
-        sessionId: session.id,
-        code: session.exitCode,
-        signal: session.exitSignal
-      });
-      this._emit({ type: "sessions", sessions: this.listSessions() });
+      this._markSessionExited(
+        session,
+        typeof msg.code === "number" ? msg.code : 0,
+        typeof msg.signal === "number" ? msg.signal : 0
+      );
     }
   }
   _appendOutput(session, buf) {
@@ -21278,6 +21319,7 @@ var PtyManager = class {
   getReplay(sessionId) {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
+    this._reconcileSessionStatus(session);
     const { data, seq } = this._collectSince(session, session.seqStart);
     return {
       sessionId,
@@ -21291,6 +21333,7 @@ var PtyManager = class {
   async poll(sessionId, cursor = 0, waitMs = 250) {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
+    this._reconcileSessionStatus(session);
     const clampedWait = Math.max(0, Math.min(5e3, Number(waitMs) || 0));
     if (cursor >= session.seqEnd && session.status === "running" && clampedWait > 0) {
       await new Promise((resolvePromise) => {
@@ -21305,6 +21348,7 @@ var PtyManager = class {
         const timer = setTimeout(finish, clampedWait);
         session.waiters.add(finish);
       });
+      this._reconcileSessionStatus(session);
     }
     const collected = this._collectSince(session, cursor);
     return {
@@ -21319,23 +21363,34 @@ var PtyManager = class {
   write(sessionId, data, encoding = "base64") {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
+    this._reconcileSessionStatus(session);
     if (session.status !== "running" || !session.proc?.stdin?.writable) {
       return { ok: false, status: session.status };
     }
     const b64 = encoding === "base64" ? String(data || "") : Buffer.from(String(data || ""), "utf8").toString("base64");
     if (!b64) return { ok: true };
-    session.proc.stdin.write(JSON.stringify({ t: "i", d: b64 }) + "\n");
+    try {
+      session.proc.stdin.write(JSON.stringify({ t: "i", d: b64 }) + "\n");
+    } catch {
+      this._markSessionExited(session, session.proc?.exitCode ?? 1, 0);
+      return { ok: false, status: "exited" };
+    }
     return { ok: true };
   }
   resize(sessionId, cols, rows) {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
+    this._reconcileSessionStatus(session);
     const c = Math.max(10, Math.min(500, Number(cols) || session.cols));
     const r = Math.max(4, Math.min(200, Number(rows) || session.rows));
     session.cols = c;
     session.rows = r;
     if (session.status === "running" && session.proc?.stdin?.writable) {
-      session.proc.stdin.write(JSON.stringify({ t: "r", cols: c, rows: r }) + "\n");
+      try {
+        session.proc.stdin.write(JSON.stringify({ t: "r", cols: c, rows: r }) + "\n");
+      } catch {
+        this._markSessionExited(session, session.proc?.exitCode ?? 1, 0);
+      }
     }
     return { ok: true, cols: c, rows: r };
   }
@@ -21400,6 +21455,10 @@ var PtyManager = class {
     };
   }
   disposeAll() {
+    if (this._livenessTimer) {
+      clearInterval(this._livenessTimer);
+      this._livenessTimer = null;
+    }
     for (const session of this.sessions.values()) {
       this._terminateProc(session);
       this._wakeWaiters(session);
@@ -21466,6 +21525,9 @@ var WsBridge = class {
         attachedSessionId: null
       };
       this.clients.add(client);
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: "sessions", sessions: this.ptyManager.listSessions() }));
+      }
       ws.on("message", (raw) => {
         let msg;
         try {
@@ -21487,7 +21549,16 @@ var WsBridge = class {
         }
         return;
       }
-      if (event.type === "output" || event.type === "exit") {
+      if (event.type === "exit") {
+        const payload = JSON.stringify(event);
+        for (const client of this.clients) {
+          if (client.ws.readyState === 1) {
+            client.ws.send(payload);
+          }
+        }
+        return;
+      }
+      if (event.type === "output") {
         const payload = JSON.stringify(event);
         for (const client of this.clients) {
           if (client.ws.readyState === 1 && client.attachedSessionId === event.sessionId) {
@@ -22390,6 +22461,13 @@ var TOOLS = [
     _meta: { ui: { visibility: ["app"] } }
   },
   {
+    name: "terminal_list",
+    title: "List Terminal Sessions",
+    description: "App-only tool to fetch live reconciled terminal session statuses without creating new sessions.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    _meta: { ui: { visibility: ["app"] } }
+  },
+  {
     name: "terminal_create",
     title: "Create Terminal Session",
     description: "App-only tool to spawn a new zsh or CodeBuddy PTY session.",
@@ -22745,6 +22823,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return {
         content: [{ type: "text", text: `Loaded ${payload.sessions.length} sessions.` }],
         structuredContent: payload
+      };
+    }
+    if (name === "terminal_list") {
+      const list = ptyManager.listSessions();
+      return {
+        content: [{ type: "text", text: `Listed ${list.length} sessions.` }],
+        structuredContent: {
+          sessions: list,
+          ws: { url: wsBridge.url, token: wsBridge.token }
+        }
       };
     }
     if (name === "terminal_create") {

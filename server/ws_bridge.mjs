@@ -52,6 +52,10 @@ export class WsBridge {
       };
       this.clients.add(client);
 
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'sessions', sessions: this.ptyManager.listSessions() }));
+      }
+
       ws.on('message', (raw) => {
         let msg;
         try {
@@ -76,7 +80,17 @@ export class WsBridge {
         return;
       }
 
-      if (event.type === 'output' || event.type === 'exit') {
+      if (event.type === 'exit') {
+        const payload = JSON.stringify(event);
+        for (const client of this.clients) {
+          if (client.ws.readyState === 1) {
+            client.ws.send(payload);
+          }
+        }
+        return;
+      }
+
+      if (event.type === 'output') {
         const payload = JSON.stringify(event);
         for (const client of this.clients) {
           if (client.ws.readyState === 1 && client.attachedSessionId === event.sessionId) {

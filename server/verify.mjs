@@ -67,6 +67,27 @@ try {
   mgr.write(s1.id, 'codebuddy --version\n', 'utf8');
   await waitForOutput(mgr, s1.id, '2.');
 
+  // Verify dead child PID reconciliation
+  const sDead = mgr.createSession({ kind: 'zsh', cols: 80, rows: 24 });
+  assert.equal(sDead.status, 'running');
+  // Wait briefly for helper to report child pid
+  for (let i = 0; i < 20; i++) {
+    const cur = mgr.listSessions().find((x) => x.id === sDead.id);
+    if (cur?.pid) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const deadBefore = mgr.listSessions().find((x) => x.id === sDead.id);
+  assert.ok(deadBefore?.pid, 'Expected sDead to report pid');
+  process.kill(deadBefore.pid, 'SIGKILL');
+  for (let i = 0; i < 20; i++) {
+    const cur = mgr.listSessions().find((x) => x.id === sDead.id);
+    if (cur?.status === 'exited') break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const deadAfter = mgr.listSessions().find((x) => x.id === sDead.id);
+  assert.equal(deadAfter?.status, 'exited', 'Killed session should reconcile to exited');
+  mgr.closeSession(sDead.id);
+
   console.log('3. Testing WsBridge auth + attach + live stream...');
   const bridge = new WsBridge(mgr);
   await bridge.start();
@@ -202,6 +223,10 @@ try {
   assert.equal(bootRes.structuredContent?.prefs?.snippets?.length, 1);
   assert.equal(bootRes.structuredContent?.prefs?.notes, 'hello scratchpad');
   assert.equal(bootRes.structuredContent?.prefs?.termFontSize, 15);
+
+  const listRes = await client.callTool({ name: 'terminal_list', arguments: {} });
+  assert.ok(Array.isArray(listRes.structuredContent?.sessions), 'terminal_list should return sessions array');
+  assert.ok(listRes.structuredContent?.ws?.url, 'terminal_list should return ws url');
 
   const shellCmdRes = await client.callTool({
     name: 'terminal_cmd_suggestions',
